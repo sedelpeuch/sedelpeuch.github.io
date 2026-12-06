@@ -157,13 +157,26 @@ export const ROADMAP: RoadmapDomain[] = [
       { label: "Métriques (Prometheus)", articles: ["07-monitoring/prometheus-introduction"] },
       {
         label: "Alerting",
-        articles: ["07-monitoring/prometheus-alertmanager", "07-monitoring/prometheus-alertes-kubernetes"],
+        articles: [
+          "07-monitoring/prometheus-alertmanager",
+          "07-monitoring/prometheus-alertes-kubernetes",
+          "07-monitoring/prometheus-alertes-red",
+        ],
       },
       { label: "Logs (Loki, Alloy)", articles: ["07-monitoring/loki-logs-management", "07-monitoring/alloy"] },
       { label: "Dashboards (Grafana)", articles: ["07-monitoring/grafana-provisioning"] },
       { label: "Supervision de disponibilité", articles: ["07-monitoring/gatus"] },
       { label: "Fiabilité de l'hôte", articles: ["07-monitoring/linux-kdump-watchdog"] },
-      { label: "Traces distribuées (OpenTelemetry)", articles: ["07-monitoring/opentelemetry"] },
+      {
+        label: "Traces distribuées (OpenTelemetry)",
+        articles: [
+          "07-monitoring/opentelemetry",
+          "07-monitoring/opentelemetry-traces",
+          "07-monitoring/opentelemetry-instrumentation-python",
+          "07-monitoring/opentelemetry-metriques-logs",
+          "07-monitoring/tempo",
+        ],
+      },
     ],
   },
   {

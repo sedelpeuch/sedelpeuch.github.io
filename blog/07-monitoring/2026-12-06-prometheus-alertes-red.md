@@ -5,7 +5,7 @@ tags: [monitoring, devops]
 series: prometheus
 ---
 
-Une application instrumentée avec OpenTelemetry exporte, sans code supplémentaire, un histogramme de la durée de chaque requête reçue. Cette seule métrique suffit à surveiller un service selon la méthode RED : le débit de requêtes (*Rate*), la part de requêtes en échec (*Errors*) et leur durée (*Duration*). Les trois alertes s'écrivent en quelques lignes de PromQL. Écrites sans précaution, elles détectent une coupure de trafic au bout de plusieurs minutes, se taisent sur les erreurs au moment où le service ne reçoit plus rien, et calculent un percentile supérieur à la durée maximale qu'une requête peut atteindre.
+Une application auto-instrumentée avec OpenTelemetry exporte d'office un histogramme de la durée de chaque requête reçue. Cette seule métrique suffit à surveiller un service selon la méthode RED : le débit de requêtes (*Rate*), la part de requêtes en échec (*Errors*) et leur durée (*Duration*). Les trois alertes s'écrivent en quelques lignes de PromQL. Écrites sans précaution, elles détectent une coupure de trafic au bout de plusieurs minutes, se taisent sur les erreurs au moment où le service ne reçoit plus rien, et calculent un percentile supérieur à la durée maximale qu'une requête peut atteindre.
 
 <!--truncate-->
 
@@ -32,11 +32,11 @@ Les alertes portent ensuite sur ces séries précalculées. L'alerte d'erreur co
 
 ## Délai de détection
 
-Un test met en évidence le premier comportement. Un service reçoit environ 0,4 requête par seconde, avec une alerte de débit sous 0,1 requête par seconde et `for: 1m`. À la coupure du trafic, l'alerte passe en `pending` au bout de quatre minutes, puis en `firing` une minute plus tard.
+Un service de test, alimenté par une boucle de requêtes régulières, met en évidence le premier comportement. Il reçoit environ 0,4 requête par seconde, avec une alerte de débit sous 0,1 requête par seconde et `for: 1m`. À la coupure du trafic, l'alerte passe en `pending` au bout de quatre minutes, puis en `firing` une minute plus tard.
 
 Ce délai vient de la fenêtre de `rate(...[5m])`, qui calcule une moyenne sur les cinq dernières minutes. Quand le trafic s'arrête net, la moyenne ne descend que progressivement, à mesure que les minutes de trafic sortent de la fenêtre : il faut ici un peu moins de quatre minutes pour que 0,4 tombe sous 0,1. S'y ajoutent la durée `for`, l'intervalle d'évaluation des règles et l'intervalle d'export du SDK, 60 secondes par défaut.
 
-Une fenêtre plus courte (`[1m]`) réagit plus vite mais suit chaque variation passagère, et une alerte qui s'allume et s'éteint au gré du bruit finit ignorée. Le même compromis vaut pour le seuil : avec un taux d'erreur habituel de 5 % et un seuil à 5 %, l'alerte oscille en permanence. Le seuil se place nettement au-dessus du niveau habituel, et la durée `for` absorbe les pics isolés. Une condition supplémentaire sur un nombre minimal d'erreurs (`increase(...[10m]) >= 5`) évite qu'un service peu sollicité ne déclenche l'alerte pour une seule erreur sur dix requêtes.
+Une fenêtre plus courte réagit plus vite, mais elle doit contenir plusieurs exports : avec un export toutes les 60 secondes, `rate(...[1m])` ne voit souvent qu'un seul point et ne renvoie rien. Raccourcir la fenêtre suppose donc de réduire aussi l'intervalle d'export, et la fenêtre courte suit chaque variation passagère : une alerte qui s'allume et s'éteint au gré du bruit finit ignorée. Le même compromis vaut pour le seuil : avec un taux d'erreur habituel de 5 % et un seuil à 5 %, l'alerte oscille en permanence. Le seuil se place nettement au-dessus du niveau habituel, et la durée `for` absorbe les pics isolés. Une condition supplémentaire sur un nombre minimal d'erreurs (`increase(...[10m]) >= 5`) évite qu'un service peu sollicité ne déclenche l'alerte pour une seule erreur sur dix requêtes.
 
 ## L'alerte d'erreur muette sans trafic
 
@@ -44,7 +44,7 @@ Dans le même test, le service dépend d'un service en aval qui répond 503 à u
 
 Le taux d'erreur est une division : erreurs par seconde sur requêtes par seconde. Sans trafic, les deux valent zéro, et `0 / 0` donne `NaN`. Une comparaison avec `NaN` n'est jamais vraie : la condition de l'alerte devient fausse, et l'alerte se résout. Il en va de même pour la latence, dont le percentile n'est plus calculable sans mesures.
 
-L'alerte de débit couvre cet angle mort : c'est la seule des trois qui se déclenche quand un service cesse de recevoir des requêtes. Elle fonctionne parce que le SDK exporte ses compteurs en temporalité cumulative, même sans requête : le débit tombe à zéro au lieu que la série disparaisse. Avec un producteur qui cesse d'exporter, ou un processus arrêté, la série disparaît et il faut une règle construite sur `absent()` ou `absent_over_time()`.
+L'alerte de débit couvre cet angle mort : c'est la seule des trois qui se déclenche quand un service cesse de recevoir des requêtes. Elle fonctionne parce que le SDK exporte ses compteurs en temporalité cumulative, même sans requête : le débit tombe à zéro au lieu que la série disparaisse. Avec un producteur qui cesse d'exporter, ou un processus arrêté, la série disparaît et il faut une règle construite sur `absent()` ou `absent_over_time()`. Une série reçue en OTLP ne reçoit pas le marqueur de fin qu'un scrape manqué pose : elle reste visible pendant la fenêtre de *lookback* de Prometheus, cinq minutes par défaut, ce qui retarde d'autant le déclenchement d'`absent()`.
 
 Une variante retire le `NaN` des séries enregistrées. Le dénominateur est filtré (`/ (… > 0)`), si bien qu'un service sans trafic n'a plus de taux d'erreur du tout, au lieu d'un `NaN` qui perturbe tableaux de bord et fonctions comme `quantile_over_time`. Le comportement de l'alerte ne change pas : elle se résout toujours à la coupure, et l'alerte de débit reste nécessaire.
 
@@ -54,11 +54,11 @@ Sur un service dont la durée de traitement ne dépasse jamais 800 ms, le 95ᵉ 
 
 Un histogramme ne conserve pas les durées, seulement le nombre de mesures par bucket. `histogram_quantile` repère le bucket qui contient le percentile demandé, puis interpole linéairement entre ses bornes, en supposant les mesures réparties uniformément dans ce bucket. Les bornes recommandées pour les durées HTTP passent de 0,75 à 1 seconde : un percentile qui tombe dans cet intervalle est estimé entre ces deux valeurs, même si aucune requête n'a dépassé 800 ms.
 
-La précision dépend donc des bornes des buckets autour des seuils d'alerte. Un seuil placé au milieu d'un large bucket déclenche sur une valeur interpolée. Deux moyens améliorent la précision : déclarer des bornes plus fines autour du seuil par une *View* du SDK, ou utiliser des histogrammes exponentiels, que Prometheus convertit en histogrammes natifs et dont les buckets se resserrent automatiquement. Le premier coûte des séries supplémentaires, le second suppose une version récente de Prometheus et des tableaux de bord adaptés.
+La précision dépend donc des bornes des buckets autour des seuils d'alerte. Un seuil placé au milieu d'un large bucket déclenche sur une valeur interpolée. Deux moyens améliorent la précision : déclarer des bornes plus fines autour du seuil par une *View* du SDK, ou utiliser des histogrammes exponentiels, que Prometheus convertit en histogrammes natifs et dont les buckets se resserrent automatiquement. Le premier coûte des séries supplémentaires, le second suppose d'activer l'agrégation exponentielle dans le SDK, l'ingestion des histogrammes natifs dans Prometheus et des tableaux de bord adaptés.
 
 ## Pièges et limites
 
-Les trois alertes se complètent sans se remplacer. L'alerte de débit ne voit pas un service qui reçoit des requêtes mais n'en traite aucune correctement ; l'alerte d'erreur ne voit pas un service que plus personne n'appelle.
+Aucune des trois alertes ne remplace les autres. L'alerte de débit ne voit pas un service qui reçoit des requêtes mais n'en traite aucune correctement ; l'alerte d'erreur ne voit pas un service que plus personne n'appelle.
 
 Un plancher de débit fixe convient mal à un service dont le trafic varie fortement entre le jour et la nuit : le seuil qui détecte une coupure en journée déclenche chaque nuit. Une comparaison avec la même heure de la veille (`offset 1d`), ou avec la médiane du service sur plusieurs jours (`quantile_over_time`), s'adapte mieux, au prix d'une période d'apprentissage après chaque mise en service et d'une règle plus difficile à relire.
 
@@ -68,13 +68,13 @@ Ces alertes réagissent à un état récent, sur quelques minutes. Mesurer un ob
 
 Les métriques du reverse proxy placé devant les services (par route ou par service) donnent les mêmes trois indicateurs sans instrumenter les applications. Elles mesurent la durée vue par le proxy, réseau compris, et ignorent les appels entre services qui ne passent pas par lui ; elles conviennent comme socle quand les applications ne sont pas instrumentées.
 
-Les span metrics calculées à partir des traces couvrent aussi chaque opération tracée, spans manuels compris. Calculées par le backend, comme le générateur de métriques de Tempo, elles ne voient que les traces conservées après échantillonnage, ce qui les rend fragiles pour des alertes. Calculées dans le Collector, par le connecteur `spanmetrics` placé avant l'échantillonnage, elles comptent toutes les requêtes, au prix d'un Collector qui reçoit la totalité des spans.
+Les span metrics calculées à partir des traces couvrent aussi chaque opération tracée, spans manuels compris. Calculées par le backend, comme le générateur de métriques de Tempo, elles ne voient que les traces conservées après échantillonnage, ce qui les rend fragiles pour des alertes. Calculées dans le Collector, par le connecteur `spanmetrics` placé avant l'échantillonnage, elles comptent toutes les requêtes, mais le Collector doit alors recevoir la totalité des spans.
 
 Le type de métrique *summary* calcule les percentiles dans l'application, sans interpolation. Ces percentiles ne s'agrègent pas entre plusieurs instances d'un service, et OpenTelemetry ne le produit pas pour les durées de requêtes.
 
 ## Conclusion
 
-Pour un service instrumenté, trois règles d'enregistrement et trois alertes sur un seul histogramme couvrent l'essentiel de ce que subissent ses utilisateurs. Elles restent fiables à deux conditions : garder l'alerte de débit, seule à voir une coupure de trafic, et placer des bornes de buckets autour du seuil de latence.
+Pour un service instrumenté, trois règles d'enregistrement et trois alertes sur un seul histogramme couvrent les trois pannes que ses utilisateurs voient : la coupure, les erreurs et la lenteur. Elles restent fiables à deux conditions : garder l'alerte de débit, seule à voir une coupure de trafic, et placer des bornes de buckets autour du seuil de latence.
 
 ## Ressources utiles
 

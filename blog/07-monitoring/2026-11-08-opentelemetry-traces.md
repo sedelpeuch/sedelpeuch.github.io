@@ -52,7 +52,7 @@ La relation parent-enfant ne suffit pas aux traitements par lots. Un span `CONSU
 
 Le statut d'un span vaut `UNSET` par défaut, `ERROR` en cas d'échec, ou `OK` si le code le fixe explicitement. Les conventions sémantiques précisent quand une réponse HTTP est une erreur, et la règle dépend du côté. Un 5xx passe en `ERROR` les spans des deux côtés. Un 4xx ne passe en `ERROR` que le span `CLIENT` : une ressource introuvable est une erreur de l'appelant, et le span `SERVER` d'une 404 reste `UNSET`. Un tableau de bord qui compte les spans `SERVER` en erreur mesure ainsi les pannes du service, sans les requêtes mal formées de ses clients.
 
-Une erreur remonte de proche en proche dans la trace. Si un service répond 503, le span `CLIENT` de son appelant passe en erreur, puis, si l'appelant renvoie lui-même un 500, son propre span `SERVER`. Plusieurs spans rouges s'empilent alors dans la cascade, et c'est le plus profond dans l'arbre qui indique l'origine de la panne.
+Une erreur remonte de proche en proche dans la trace. Si un service répond 503, le span `CLIENT` de son appelant passe en erreur, puis, si l'appelant renvoie lui-même un 500, son propre span `SERVER`. Plusieurs spans rouges s'empilent alors dans la cascade, et c'est en général le plus profond dans l'arbre qui indique l'origine de la panne. Un délai d'attente dépassé fait exception : l'appelant abandonne et passe son span en erreur, alors que l'appelé, toujours en train de traiter la requête, peut terminer le sien sans erreur.
 
 ## Propagation du contexte
 
@@ -68,6 +68,8 @@ baggage: client.offre=premium
 `traceparent` contient quatre champs séparés par des tirets : la version du format (`00`), le `trace_id` sur 32 caractères hexadécimaux, l'identifiant du span `CLIENT` de l'appelant sur 16 caractères, et des indicateurs, dont le dernier bit signale que la trace est échantillonnée (`01`).
 
 Deux opérations encadrent l'appel. À l'injection, le client HTTP de l'appelant écrit l'en-tête dans la requête sortante, avec le `trace_id` en cours et l'identifiant de son span `CLIENT`. À l'extraction, le serveur appelé lit l'en-tête et crée son span `SERVER` avec le même `trace_id` et, pour parent, le span `CLIENT` reçu. Les bibliothèques d'instrumentation des clients et des serveurs HTTP font ces deux opérations ; le backend n'intervient qu'ensuite, pour regrouper les spans.
+
+Une file de messages suit le même principe : le producteur injecte le contexte dans les en-têtes du message, et le consommateur l'en extrait au moment du traitement, parfois bien plus tard.
 
 Un service non instrumenté ignore l'en-tête sans dommage. La trace s'arrête à lui, mais le span `CLIENT` de l'appelant garde la durée totale de l'appel. Un proxy ou une passerelle qui retire les en-têtes inconnus coupe en revanche la trace en deux : les spans en aval démarrent une nouvelle trace, avec un autre `trace_id`, et rien ne les relie plus à la requête d'origine.
 
@@ -89,9 +91,9 @@ La décision d'échantillonnage arrive trop tôt. À la racine, le service ne sa
 
 La propagation est fragile. Un composant intermédiaire qui ne transmet pas `traceparent`, un traitement asynchrone (thread, file de tâches) dont le contexte n'est pas transmis explicitement, ou deux services qui n'utilisent pas le même format de propagation coupent la trace sans aucun message d'erreur. Le symptôme est une trace qui s'arrête trop tôt, ou des traces orphelines dont la racine est un span `SERVER` au milieu de la chaîne.
 
-Les durées viennent des horloges de machines différentes. Un décalage entre elles peut placer un span enfant avant son parent dans la cascade. La durée propre de chaque span reste juste, puisqu'elle est mesurée sur une seule machine, mais leur position relative devient trompeuse.
+Les durées viennent des horloges de machines différentes. Un décalage entre elles peut placer un span enfant avant son parent dans la cascade. La durée propre de chaque span reste juste, puisqu'elle est mesurée sur une seule machine, mais leur position relative devient trompeuse. Une synchronisation NTP sur toutes les machines réduit l'écart à quelques millisecondes, sans l'annuler.
 
-Le volume, enfin, croît avec le nombre de services traversés : une requête qui touche dix services produit une vingtaine de spans au minimum, chacun avec ses attributs, et davantage dès que les appels SQL et les étapes internes sont tracés. Une trace complète pèse alors souvent plus lourd que les logs de la même requête.
+Le volume, enfin, croît avec le nombre de services traversés : une requête qui touche dix services produit une vingtaine de spans au minimum, chacun avec ses attributs, et davantage dès que les appels SQL et les étapes internes sont tracés. Une trace complète peut alors peser plus lourd que les logs de la même requête.
 
 ## Alternatives écartées
 
@@ -99,7 +101,7 @@ Un identifiant de requête généré au point d'entrée et recopié dans les log
 
 Les formats de propagation antérieurs, B3 de Zipkin ou l'en-tête `uber-trace-id` de Jaeger, restent pris en charge par OpenTelemetry au travers de propagateurs dédiés. Ils ne servent plus qu'à cohabiter avec des services instrumentés avant l'arrivée du standard W3C : deux formats sur un même chemin obligent à configurer plusieurs propagateurs (`OTEL_PROPAGATORS`) sur chaque service de la frontière.
 
-Les agents d'APM propriétaires produisent des traces comparables, avec leur propre format et leur propre propagation. Une application instrumentée pour l'un d'eux doit l'être de nouveau pour en changer, alors qu'une instrumentation OpenTelemetry change de backend par simple configuration.
+Les agents d'APM propriétaires produisent des traces comparables, avec leur propre format et leur propre propagation. Une application instrumentée pour l'un d'eux doit l'être de nouveau pour en changer, alors qu'une instrumentation OpenTelemetry change de backend en modifiant la destination de l'export, sans toucher au code.
 
 ## Conclusion
 

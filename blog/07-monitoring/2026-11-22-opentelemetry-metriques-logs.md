@@ -11,7 +11,9 @@ Une courbe de latence signale qu'un service ralentit, une trace montre une requ�
 
 ## Les métriques du SDK
 
-Une métrique ne décrit pas une requête mais un agrégat : combien de requêtes, réparties sur quelles durées, pendant une période. Elle coûte peu à stocker, quel que soit le trafic, et sert de base aux alertes.
+Les trois signaux partent en OTLP, directement vers chaque backend ou par un Collector qui les répartit : les métriques vers le récepteur OTLP de Prometheus, les logs vers Loki, les traces vers Tempo. Les variables `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER` et `OTEL_TRACES_EXPORTER` activent chaque signal, `OTEL_EXPORTER_OTLP_ENDPOINT` donne la destination.
+
+Une métrique décrit un agrégat : combien de requêtes, réparties sur quelles durées, pendant une période. Elle coûte peu à stocker, quel que soit le trafic, et sert de base aux alertes.
 
 Les bibliothèques d'instrumentation produisent leurs métriques en même temps que leurs spans, sous les noms fixés par les conventions sémantiques. Côté Prometheus, la conversion remplace les points par des tirets bas et ajoute l'unité au nom.
 
@@ -34,11 +36,11 @@ Il utilise par défaut une temporalité cumulative : chaque export envoie la val
 
 Un service qui ne reçoit plus aucune requête continue donc d'exporter ses compteurs, inchangés : son débit calculé tombe à zéro, et la série ne disparaît pas. Une alerte sur un débit nul fonctionne alors sans recourir à `absent()`, tant que le processus tourne.
 
-Le code peut définir ses propres métriques par l'API (`meter.create_counter`, `meter.create_histogram`) pour les grandeurs métier, sur le même principe que les spans manuels. Une *View*, déclarée à l'initialisation du SDK, modifie une métrique existante sans toucher à l'instrumentation : bornes des buckets, attributs conservés, ou suppression pure et simple d'une métrique inutile.
+Le code peut définir ses propres métriques par l'API (`meter.create_counter`, `meter.create_histogram`) pour les grandeurs métier, sur le même principe que les spans manuels. Une *View*, déclarée à l'initialisation du SDK, modifie une métrique existante sans toucher à l'instrumentation : bornes des buckets, attributs conservés, ou suppression d'une métrique inutile.
 
 ## Les logs : un pont vers les bibliothèques existantes
 
-OpenTelemetry ne propose pas de nouvelle façon d'écrire des logs. Il se branche sur les bibliothèques existantes au moyen d'un pont (*bridge*). En Python, l'instrumentation du module `logging`, installée d'office par `opentelemetry-bootstrap`, ajoute par défaut au logger racine un gestionnaire qui convertit chaque enregistrement en log OpenTelemetry et l'exporte en OTLP avec les autres signaux, dès que `OTEL_LOGS_EXPORTER` vaut `otlp`. Le signal logs du SDK Python reste en développement : ses classes vivent encore dans un module `_logs`, dont l'interface peut changer d'une version à l'autre. Un appel ordinaire comme `log.warning("colis %s inconnu", colis_id)` produit alors un enregistrement de ce type :
+OpenTelemetry ne propose pas de nouvelle façon d'écrire des logs. Il se branche sur les bibliothèques existantes au moyen d'un pont (*bridge*). En Python, l'instrumentation du module `logging`, installée d'office par `opentelemetry-bootstrap`, ajoute par défaut au logger racine un gestionnaire qui convertit chaque enregistrement en log OpenTelemetry et l'exporte en OTLP avec les autres signaux, dès que `OTEL_LOGS_EXPORTER` vaut `otlp`. Un appel ordinaire comme `log.warning("colis %s inconnu", colis_id)` produit alors un enregistrement de ce type :
 
 | Champ | Valeur | Origine |
 |---|---|---|
@@ -48,7 +50,7 @@ OpenTelemetry ne propose pas de nouvelle façon d'écrire des logs. Il se branch
 | `span_id` | `ff36fd8f8d655b1a` | contexte actif |
 | `service.name` | `colis` | ressource |
 
-Le gestionnaire lit le contexte actif au moment de l'appel. Le log reçoit le `trace_id` et le `span_id` de la requête en cours, la ressource du service et l'emplacement dans le code (fichier, fonction, ligne). Un log lu sur la sortie standard d'un conteneur porte le même message, mais sans ces identifiants : il ne sait pas à quelle requête il appartient.
+Le gestionnaire lit le contexte actif au moment de l'appel. Le log reçoit le `trace_id` et le `span_id` de la requête en cours, la ressource du service et l'emplacement dans le code (fichier, fonction, ligne). Un log lu sur la sortie standard d'un conteneur porte le même message, mais sans ces identifiants : il ne sait pas à quelle requête il appartient. Le signal logs du SDK Python reste toutefois en développement : ses classes vivent encore dans un module `_logs`, dont l'interface peut changer d'une version à l'autre.
 
 Loki 3 reçoit ces logs en OTLP. Une liste d'attributs de ressource, dont `service.name`, devient des labels indexés (`service_name`). Les attributs propres à chaque ligne, dont `trace_id` et `span_id`, sont rangés en *structured metadata* : des métadonnées attachées à la ligne, interrogeables, qui ne créent pas de nouveau flux. Un label par identifiant de trace créerait un flux par requête et ferait exploser l'index de Loki.
 
@@ -56,9 +58,9 @@ Loki 3 reçoit ces logs en OTLP. Une liste d'attributs de ressource, dont `servi
 
 Le lien entre logs et traces se configure dans les datasources de Grafana, pas dans OpenTelemetry. Deux réglages le rendent cliquable dans les deux sens.
 
-Sur la datasource Loki, un champ dérivé (`derivedFields`) lit `trace_id`, dans les métadonnées de la ligne ou par une expression régulière dans son texte, et en fait un lien vers la datasource Tempo. Sur la datasource Tempo, `tracesToLogsV2` ajoute à chaque span un lien qui lance une requête Loki filtrée sur la fenêtre de temps du span et, si la configuration le prévoit, sur son `trace_id` ou sur des labels tirés de sa ressource, comme le nom du service.
+Sur la datasource Loki, un champ dérivé (`derivedFields`) lit `trace_id`, dans les métadonnées de la ligne ou par une expression régulière dans son texte, et en fait un lien vers la datasource Tempo. Pour un log reçu en OTLP, le champ dérivé se déclare sur la métadonnée `trace_id` : l'identifiant ne figure pas dans le texte de la ligne, et une expression régulière n'y trouverait rien. Sur la datasource Tempo, `tracesToLogsV2` ajoute à chaque span un lien qui lance une requête Loki filtrée sur la fenêtre de temps du span et, si la configuration le prévoit, sur son `trace_id` ou sur des labels tirés de sa ressource, comme le nom du service.
 
-Un message d'erreur mène ainsi à la trace de la requête qui l'a produit, et un span lent aux logs écrits pendant son exécution. Ces réglages se versionnent avec le reste de la [configuration de Grafana](./2026-10-17-grafana-provisioning.md). Quand les logs ne portent pas d'identifiant de trace, le lien depuis un span ne peut filtrer que sur le temps et les labels communs : il affiche tous les logs du service autour de la requête, à trier à la main.
+Ces réglages se versionnent avec le reste de la [configuration de Grafana](./2026-10-17-grafana-provisioning.md). Quand les logs ne portent pas d'identifiant de trace, le lien depuis un span ne peut filtrer que sur le temps et les labels communs : il affiche tous les logs du service autour de la requête, à trier à la main.
 
 ## Des métriques aux traces : les exemplars
 
@@ -97,7 +99,7 @@ Des logs structurés en JSON sur la sortie standard, enrichis de l'identifiant d
 
 ## Conclusion
 
-Dès qu'un service est tracé, la corrélation remplace le recoupement d'horodatages par des liens, d'une courbe à une requête réelle puis à ses logs. Le SDK fournit les identifiants sans effort, mais les liens dépendent de réglages répartis entre Prometheus, Loki et Grafana, qui échouent sans bruit : un label d'exemplar mal nommé donne des points inertes, un attribut non promu donne une requête vide. Ces réglages se vérifient une fois, sur une requête connue, avant de compter sur eux pendant un incident.
+Dès qu'un service est tracé, la corrélation remplace le recoupement d'horodatages par des liens, d'une courbe à une requête réelle puis à ses logs. Le SDK fournit les identifiants d'office, mais les liens dépendent de réglages répartis entre Prometheus, Loki et Grafana, qui échouent sans bruit : un label d'exemplar mal nommé donne des points inertes, un attribut non promu donne une requête vide. Ces réglages se vérifient une fois, sur une requête connue, avant de compter sur eux pendant un incident.
 
 ## Ressources utiles
 

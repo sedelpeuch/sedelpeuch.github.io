@@ -5,13 +5,9 @@ tags: [monitoring, devops]
 series: opentelemetry
 ---
 
-Une application FastAPI qui lit une base SQLite et appelle une API externe peut produire des [traces](./2026-11-08-opentelemetry-traces.md), des métriques et des logs OpenTelemetry sans qu'une ligne de son code mentionne OpenTelemetry. Écrire ces spans à la main dans chaque route serait long, et toujours incomplet : chaque appel HTTP sortant et chaque requête SQL demanderaient leur propre span et la transmission du contexte. L'auto-instrumentation branche ces sondes au démarrage du processus, sur les bibliothèques déjà utilisées : le framework web, le client HTTP, le pilote de base de données. Elle couvre ce qui passe par ces bibliothèques, et rien d'autre, ce qui laisse des angles morts à repérer trace en main.
+Une application FastAPI qui lit une base SQLite et appelle une API externe peut produire des [traces](./2026-11-08-opentelemetry-traces.md), des métriques et des logs OpenTelemetry sans qu'une ligne de son code mentionne OpenTelemetry. Écrire ces spans à la main dans chaque route serait long, et toujours incomplet : chaque appel HTTP sortant et chaque requête SQL demanderaient leur propre span et la transmission du contexte. L'auto-instrumentation branche ces sondes au démarrage du processus, sur les bibliothèques déjà utilisées : le framework web, le client HTTP, le pilote de base de données. Elle couvre ce qui passe par ces bibliothèques, et rien d'autre : les étapes métier qu'elles ne voient pas restent à l'instrumentation manuelle, et ses angles morts ne se signalent pas d'eux-mêmes.
 
 <!--truncate-->
-
-## Ce que l'auto-instrumentation couvre
-
-Un reverse proxy instrumenté ou un agent eBPF produit déjà un span par requête entrante, mais ces spans mesurent la durée d'une requête sans en montrer la composition. L'auto-instrumentation descend d'un niveau : sans changer le code source, seulement la commande de démarrage, elle produit un span pour chaque passage dans une bibliothèque connue. Les étapes métier que ces bibliothèques ne voient pas restent à l'instrumentation manuelle, décrite plus bas.
 
 ## Le mécanisme de l'auto-instrumentation
 
@@ -19,7 +15,7 @@ Deux paquets forment la base : `opentelemetry-distro`, qui apporte l'API, le SDK
 
 Le lancement passe ensuite par un préfixe : `opentelemetry-instrument uvicorn app:app` au lieu de `uvicorn app:app`. `opentelemetry-instrument` initialise le SDK, active chaque instrumentation installée, puis exécute la commande. Les instrumentations remplacent en mémoire certaines fonctions des bibliothèques (*monkey patching*) par des versions qui ouvrent un span, appellent la fonction d'origine, puis ferment le span. Le span `SERVER` de la requête entrante vient de FastAPI ; le span `CLIENT` de l'appel sortant vient de httpx, qui injecte au passage l'en-tête `traceparent` ; le span de la requête SQL vient de sqlite3.
 
-Seules les fonctions remplacées produisent des spans, et le remplacement doit avoir lieu avant que l'application ne les référence. Une bibliothèque importée et configurée avant l'initialisation du SDK, ou un objet créé par un chemin que l'instrumentation ne surveille pas, échappe à la trace.
+Seules les fonctions remplacées produisent des spans, et le remplacement doit avoir lieu avant que l'application ne les référence. Une bibliothèque importée et configurée avant l'initialisation du SDK, ou un objet créé par un chemin que l'instrumentation ne surveille pas (le cas de sqlite3, plus bas), échappe à la trace.
 
 ## Configuration par l'environnement
 
@@ -36,7 +32,7 @@ Toute la configuration passe par des variables `OTEL_*`, ce qui laisse le code e
 
 Les signaux exportés se choisissent avec `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER` et `OTEL_LOGS_EXPORTER`. La valeur `otlp` envoie au Collector ou au backend, `none` coupe le signal, et `console` écrit les données sur la sortie standard, ce qui permet de vérifier l'instrumentation sans aucun backend.
 
-L'envoi des logs du module `logging` dépend de la version. Jusqu'à la version 1.40 du SDK, `OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED=true` ajoutait au logger racine un gestionnaire qui exporte chaque enregistrement en OTLP. Cette variable et ce gestionnaire sont dépréciés depuis, au profit de l'instrumentation `opentelemetry-instrumentation-logging`, que `opentelemetry-bootstrap` installe d'office. Avec les versions actuelles, l'ancienne variable reste donc absente : l'instrumentation branche son gestionnaire par défaut, et les logs partent en OTLP dès que `OTEL_LOGS_EXPORTER` vaut `otlp`. `OTEL_PYTHON_LOG_AUTO_INSTRUMENTATION=false` coupe cet envoi, `OTEL_PYTHON_LOG_HANDLER_LEVEL` fixe le niveau minimal exporté. Positionner les deux mécanismes à la fois ne double pas les logs : l'instrumentation détecte l'ancienne variable et s'efface, avec un avertissement.
+Les logs du module `logging` passent par l'instrumentation `opentelemetry-instrumentation-logging`, que `opentelemetry-bootstrap` installe d'office. Elle branche par défaut un gestionnaire sur le logger racine, et les logs partent en OTLP dès que `OTEL_LOGS_EXPORTER` vaut `otlp`. `OTEL_PYTHON_LOG_AUTO_INSTRUMENTATION=false` coupe cet envoi, `OTEL_PYTHON_LOG_HANDLER_LEVEL` fixe le niveau minimal exporté. Les guides écrits avant la version 1.40 du SDK demandent encore `OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED=true` : cette variable est dépréciée et n'est plus nécessaire.
 
 ## Instrumentation manuelle
 
@@ -68,7 +64,7 @@ Plusieurs instrumentations Python émettent encore par défaut les attributs d'a
 
 ### Raccourcis non tracés
 
-L'instrumentation de sqlite3 suit l'interface DB-API de Python, et sa documentation précise que les curseurs doivent être créés explicitement pour être tracés. Le raccourci `connection.execute()`, qui crée un curseur en interne, ne produit aucun span : la requête n'apparaît dans aucune trace, sans le moindre message d'erreur. Avec l'exporteur `console`, une route qui lit la base par ce raccourci puis appelle l'API externe affiche son span `SERVER` et le span httpx, et rien entre les deux : la trace a l'air complète. D'autres bibliothèques ont des angles morts comparables : un appel fait par un client HTTP non instrumenté, un traitement lancé dans un thread ou une tâche dont le contexte n'est pas transmis. La couverture s'arrête aux bibliothèques connues, et rien ne signale l'absence d'un span. Une auto-instrumentation se vérifie donc trace en main, en comparant les spans reçus aux appels réellement faits par le code.
+L'instrumentation de sqlite3 suit l'interface DB-API de Python, et sa documentation précise que les curseurs doivent être créés explicitement pour être tracés. Le raccourci `connection.execute()`, qui crée un curseur en interne, ne produit aucun span : la requête n'apparaît dans aucune trace, sans le moindre message d'erreur. Avec l'exporteur `console`, une route qui lit la base par ce raccourci puis appelle l'API externe affiche son span `SERVER` et le span httpx, et rien entre les deux : la trace a l'air complète. D'autres bibliothèques ont des angles morts comparables : un appel fait par un client HTTP non instrumenté, un traitement confié à une file de tâches ou à un autre processus sans que le contexte lui soit transmis. La couverture s'arrête aux bibliothèques connues, et rien ne signale l'absence d'un span. Une auto-instrumentation se vérifie donc en comparant les spans reçus aux appels réellement faits par le code.
 
 ### Serveurs à plusieurs processus
 
@@ -78,9 +74,7 @@ L'instrumentation de sqlite3 suit l'interface DB-API de Python, et sa documentat
 
 L'instrumentation ASGI, sur laquelle repose celle de FastAPI, produit en plus du span `SERVER` des spans internes pour chaque réception du corps de la requête et chaque envoi de la réponse. Une réponse envoyée en plusieurs morceaux en produit autant. Ils encombrent les cascades et multiplient les séries des métriques calculées à partir des spans. L'option `exclude_spans` de l'instrumentation (`["receive", "send"]`) les supprime à la source, mais elle ne se passe qu'en argument, dans le code. Pour la combiner avec le préfixe, `OTEL_PYTHON_DISABLED_INSTRUMENTATIONS=fastapi` désactive l'instrumentation automatique de FastAPI, l'application appelle elle-même `FastAPIInstrumentor.instrument_app()` avec l'option, et les autres bibliothèques restent instrumentées sans code. Un processeur de filtrage dans le Collector retire aussi ces spans, sans toucher à l'application.
 
-### Coût et versions
-
-Chaque span coûte quelques microsecondes et un peu de mémoire jusqu'à son export. Le surcoût reste négligeable devant une requête HTTP ou SQL, mais devient sensible dans une boucle serrée instrumentée à la main.
+### Versions
 
 Les paquets évoluent ensemble. `opentelemetry-distro` et les instrumentations suivent une numérotation commune en bêta (`0.66b1` pour un SDK en `1.45.1`), et chaque instrumentation épingle la version exacte de `opentelemetry-instrumentation` dont elle dépend : mélanger deux générations produit des conflits de dépendances. Ils se mettent à jour d'un bloc, en relançant `opentelemetry-bootstrap`.
 
@@ -94,7 +88,7 @@ Un agent eBPF (Beyla, versé au projet OpenTelemetry sous le nom d'OpenTelemetry
 
 ## Conclusion
 
-Deux paquets, une commande à la construction de l'image et un préfixe au lancement donnent des spans, des métriques et des logs pour toutes les bibliothèques connues, ce qui suffit à la plupart des services Python. L'auto-instrumentation ne signale pas ses trous : raccourcis non tracés, noms d'attributs émis et comportement sous plusieurs workers se vérifient trace en main avant de s'y fier. Les spans manuels viennent ensuite, un par question restée sans réponse.
+Deux paquets, une commande à la construction de l'image et un préfixe au lancement donnent des spans, des métriques et des logs pour toutes les bibliothèques connues. L'auto-instrumentation ne signale pas ses trous : raccourcis non tracés, noms d'attributs émis et comportement sous plusieurs workers se vérifient trace en main avant de s'y fier. Les spans manuels s'ajoutent ensuite, là où une trace laisse une durée inexpliquée.
 
 ## Ressources utiles
 
