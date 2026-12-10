@@ -35,6 +35,8 @@ cache-to: type=registry,ref=ghcr.io/example/app-buildcache:default,mode=max,igno
 
 Ces deux lignes sont des entrées de l'action `docker/build-push-action`, qui les transmet à `buildx`.
 
+Le backend `gha` est celui que la documentation de Docker recommande dans GitHub Actions, tant que l'usage reste dans les limites fixées par GitHub. Ce sont celles du cache Actions : 10 Go par dépôt par défaut, partagés avec les autres caches du dépôt, éviction des entrées les moins récemment utilisées au-delà, et suppression de toute entrée restée 7 jours sans accès. Un cache en mode `max` pour plusieurs images atteint vite ce plafond, et les builds s'évincent alors mutuellement. La portée suit aussi les règles d'Actions : un build lit le cache de sa branche, de la branche de base et de la branche par défaut, et le cache écrit par une pull request reste attaché à sa merge ref, invisible pour les autres pull requests. Dans un registre, le cache ne dépend que du stockage du registre et ne disparaît que par la purge décrite plus loin.
+
 ## Les options qui comptent
 
 - **`mode`** : `min`, la valeur par défaut, n'exporte que les couches présentes dans l'image finale. `max` exporte aussi celles des étapes intermédiaires. Dans un build multi-stage, l'étape qui compile ou installe les dépendances n'apparaît pas dans l'image finale, seul son résultat y est copié : en mode `min`, elle est rejouée à chaque build. `max` produit un cache plus gros mais touché plus souvent.
@@ -52,6 +54,7 @@ Le tag du cache identifie la *cible* du Dockerfile (`--target`) quand un même d
 ## Pièges et limites
 
 - **Écrasement entre branches** : un tag par cible, partagé par toutes les branches, est réécrit par le dernier build, quelle que soit sa branche. Une branche de travail aux dépendances modifiées remplace le cache de la branche principale, dont le build suivant repart presque de zéro. La documentation de Docker propose d'importer plusieurs caches (`cache-from` accepte plusieurs entrées) et d'en exporter un par branche, au prix de plus de versions à purger.
+- **Empoisonnement du cache** : BuildKit réutilise le résultat associé à une clé connue sans rejouer l'étape, et rien ne garantit que la couche stockée est celle que l'étape aurait produite. Tout workflow capable d'écrire la référence du cache, sur n'importe quelle branche, peut y placer une couche que le build de release importera telle quelle dans l'image publiée : celui d'un contributeur qui pousse une branche, ou d'un build de branche qui exécute une dépendance compromise. Les pull requests issues de forks en sont exclues, leur `GITHUB_TOKEN` étant en lecture seule. Un build de release qui ignore le cache, ou qui ne lit qu'une référence écrite par les builds de la branche principale, ferme ce chemin. Avec le backend `gha`, GitHub n'autorise par défaut l'écriture dans la portée de la branche principale qu'aux déclencheurs de confiance (`push`, `schedule`, `workflow_dispatch`…).
 - **Droits sur le package** : un package GHCR créé par un premier push s'attache au compte qui a poussé. Si la connexion au registre se fait avec un jeton personnel, le package de cache appartient à cette personne, et le `GITHUB_TOKEN` du workflow n'a pas le rôle d'administration sur le package que demande la purge. La purge échoue alors ; marquée `continue-on-error`, elle n'empêche pas la publication.
 - **Couches invalidées en cascade** : le cache ne change rien à la logique des clés. Un `COPY . .` placé avant l'installation des dépendances invalide toutes les couches suivantes à chaque modification de code, cache distant ou non.
 - **Coût du transfert** : en mode `max`, importer et exporter le cache prend du temps et de la bande passante. Pour une image légère au build court, le gain peut être nul ; la documentation recommande de mesurer les deux modes.
@@ -64,7 +67,10 @@ Un runner jetable perd le cache de construction à chaque job. Le backend `regis
 
 - [Backends de cache BuildKit](https://docs.docker.com/build/cache/backends/)
 - [Backend `registry`](https://docs.docker.com/build/cache/backends/registry/)
+- [Backend `gha`](https://docs.docker.com/build/cache/backends/gha/)
 - [Cache dans GitHub Actions avec `docker/build-push-action`](https://docs.docker.com/build/ci/github-actions/cache/)
+- [Limites et portée du cache GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching)
+- [The Monsters in Your Build Cache, empoisonnement du cache GitHub Actions](https://adnanthekhan.com/2024/05/06/the-monsters-in-your-build-cache-github-actions-cache-poisoning/)
 - [Action `actions/delete-package-versions`](https://github.com/actions/delete-package-versions)
 
 ## Application / Projet lié
