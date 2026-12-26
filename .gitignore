@@ -17,3 +17,6 @@ docs/projects/prive/
 # Consignes et skills Claude : locaux, jamais commités (dépôt public)
 CLAUDE.md
 .claude/
+
+# Coordonnées du pied de page des PDF : locales (dépôt public)
+charte/pdf/contact.json

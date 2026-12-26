@@ -1,0 +1,231 @@
+/* PDF charter of delpeuch.net, light theme. Page backgrounds are in fonds/. */
+:root {
+  --accent: #1ba1e6;
+  --link: #0b6199;
+  --navy: #14364f;
+  --navy-deep: #0d2c44;
+  --text: #222831;
+  --muted: #5a6b7b;
+  --paper: #f3f6f9;
+  --card-border: #d6e0e9;
+  --table-head: #d9ebf7;
+  --table-group: #e9f3fa;
+  --badge: #e3f1fa;
+}
+
+@page {
+  size: A4;
+  margin: 17mm 16mm 21mm;
+}
+@page cover {
+  margin: 0;
+}
+
+* {
+  box-sizing: border-box;
+}
+html {
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+body {
+  margin: 0;
+  font:
+    9.7pt/1.5 "Charte Text",
+    sans-serif;
+  font-feature-settings: "tnum", "cv05";
+  color: var(--text);
+}
+
+/* Cover */
+.cover {
+  page: cover;
+  position: relative;
+  width: 210mm;
+  height: 297mm;
+  padding: 38mm 22mm 0;
+  overflow: hidden;
+  background: radial-gradient(
+    135mm 120mm at 92% 16%,
+    #8fd0f5 0%,
+    #bfe2f7 36%,
+    #e3f0f9 68%,
+    #f3f6f9 100%
+  );
+}
+.cover .context {
+  margin-bottom: 36mm;
+  font-size: 9.5pt;
+  font-weight: 500;
+  color: var(--link);
+}
+.cover h1 {
+  margin: 0 0 6mm;
+  font: 300 35pt/1.16 "Charte Display";
+  letter-spacing: -0.4px;
+  color: var(--navy-deep);
+}
+.cover .subtitle {
+  font-size: 12pt;
+  line-height: 1.5;
+  color: #3f5669;
+}
+.cover dl {
+  display: grid;
+  grid-template-columns: 44mm 1fr;
+  gap: 5mm 0;
+  margin: 46mm 0 0;
+  padding-top: 9mm;
+  border-top: 0.7mm solid var(--accent);
+  font-size: 10.4pt;
+  line-height: 1.55;
+}
+.cover dt {
+  color: #4d6172;
+}
+.cover dd {
+  margin: 0;
+  color: #14283a;
+}
+.cover .mention {
+  position: absolute;
+  right: 22mm;
+  bottom: 17mm;
+  left: 22mm;
+  padding-top: 4mm;
+  border-top: 1px solid #b9d0e0;
+  font-size: 8.6pt;
+  color: #4d6172;
+}
+
+/* Headings: <h2><i>1</i>Title</h2> draws the numbered ring */
+.page {
+  break-before: page;
+}
+section {
+  margin-bottom: 7.5mm;
+}
+h2 {
+  display: flex;
+  gap: 3.5mm;
+  align-items: center;
+  margin: 0 0 4mm;
+  font: 500 16pt/1.25 "Charte Display";
+  color: var(--navy);
+  break-after: avoid;
+}
+h2 i {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 8.6mm;
+  height: 8.6mm;
+  border: 0.75mm solid var(--accent);
+  border-radius: 50%;
+  background: #fff;
+  font: 600 9.5pt/1 "Charte Text";
+  color: var(--navy);
+}
+h3 {
+  margin: 5mm 0 2mm;
+  font: 600 10.4pt/1.3 "Charte Text";
+  color: var(--navy);
+  break-after: avoid;
+}
+p {
+  margin: 0 0 3mm;
+}
+a {
+  color: var(--link);
+}
+
+/* Card: white box around a table or a list */
+.card {
+  margin: 0 0 4mm;
+  overflow: hidden;
+  border: 1px solid var(--card-border);
+  border-radius: 3mm;
+  background: #fff;
+  break-inside: avoid;
+}
+.card.long {
+  break-inside: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+th {
+  padding: 2mm 3mm;
+  background: var(--table-head);
+  font-size: 8.5pt;
+  font-weight: 600;
+  text-align: left;
+  color: var(--navy);
+}
+td {
+  padding: 1.95mm 3mm;
+  border-top: 1px solid #e6ecf1;
+  vertical-align: top;
+}
+tr {
+  break-inside: avoid;
+}
+tbody tr:first-child td {
+  border-top: 0;
+}
+.num {
+  text-align: right;
+  white-space: nowrap;
+}
+.total td {
+  border-top: 1px solid #b9d5e7;
+  background: #edf6fc;
+  font-weight: 600;
+  color: var(--navy);
+}
+.group td {
+  background: var(--table-group);
+  font-weight: 600;
+  color: var(--navy);
+}
+.facts td:first-child {
+  width: 43mm;
+  color: var(--muted);
+}
+
+ul {
+  margin: 0;
+  padding: 1.5mm 0;
+  list-style: none;
+}
+li {
+  position: relative;
+  padding: 1.2mm 4mm 1.2mm 10mm;
+}
+li::before {
+  position: absolute;
+  top: 3mm;
+  left: 4.5mm;
+  width: 1.9mm;
+  height: 1.9mm;
+  border: 0.5mm solid var(--accent);
+  border-radius: 50%;
+  content: "";
+}
+
+.badge {
+  padding: 0.1mm 1.1mm;
+  border-radius: 1mm;
+  background: var(--badge);
+  font-size: 8.9pt;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--link);
+}
+.note {
+  font-size: 8.6pt;
+  color: var(--muted);
+}
