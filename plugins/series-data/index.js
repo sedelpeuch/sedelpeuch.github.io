@@ -7,7 +7,11 @@
 const fs = require("fs");
 const path = require("path");
 const matter = require("gray-matter");
-const { walkMarkdown: walk, blogPermalink: permalinkOf, blogDate } = require("../lib/blog");
+const {
+  walkMarkdown: walk,
+  blogPermalink: permalinkOf,
+  blogDate,
+} = require("../lib/blog");
 
 const ROOT = "blog";
 
@@ -29,7 +33,7 @@ const DESCRIPTIONS = {
     "Infrastructure as Code avec Terraform, du premier apply à la gestion de plusieurs environnements, en passant par les data sources, les boucles, les modules, les dépendances et le state distant.",
   aws: "Services AWS de base, du compte Free Tier à un cluster EKS observé avec CloudWatch : calcul, CLI, serverless, stockage, réseau et registre d'images.",
   kubernetes:
-    "Kubernetes de l'architecture du cluster à l'exploitation : ressources de base, configuration, stockage persistant, certificats, kubectl, puis haute disponibilité et déploiements sans interruption.",
+    "Kubernetes de l'architecture du cluster à l'exploitation : ressources de base, configuration, stockage persistant, certificats, kubectl, haute disponibilité, déploiements sans interruption, puis montée de version.",
   ansible:
     "Automatisation avec Ansible, de l'inventaire et des premiers playbooks à un cas pratique complet, puis rôles, collections et chiffrement des secrets avec Vault.",
   docker:
@@ -76,18 +80,21 @@ module.exports = function seriesDataPlugin(context) {
         // Date de génération : référence de l'« activité récente » de la roadmap.
         generatedAt: Date.now(),
         categories: Object.fromEntries(
-          Object.entries(categories).map(([id, posts]) => [id, sorted([...posts])]),
+          Object.entries(categories).map(([id, posts]) => [
+            id,
+            sorted([...posts]),
+          ]),
         ),
         series: Object.fromEntries(
-        Object.entries(series).map(([id, posts]) => [
-          id,
-          {
+          Object.entries(series).map(([id, posts]) => [
             id,
-            label: LABELS[id] ?? id,
-            description: DESCRIPTIONS[id],
-            posts: sorted([...posts]),
-          },
-        ]),
+            {
+              id,
+              label: LABELS[id] ?? id,
+              description: DESCRIPTIONS[id],
+              posts: sorted([...posts]),
+            },
+          ]),
         ),
       };
     },
